@@ -1,0 +1,102 @@
+-- ===================================
+-- STEP 1: Create Table StudentEnrollments
+-- ===================================
+DROP TABLE IF EXISTS StudentEnrollments;
+
+CREATE TABLE StudentEnrollments (
+    enrollment_id   INT PRIMARY KEY,
+    student_name    VARCHAR(100) NOT NULL,
+    course_id       VARCHAR(10) NOT NULL,
+    enrollment_date DATE NOT NULL,
+    CONSTRAINT unique_enrollment UNIQUE (student_name, course_id) 
+    -- ensures a student cannot enroll in the same course twice
+);
+
+-- ===================================
+-- STEP 2: Insert Sample Data
+-- ===================================
+INSERT INTO StudentEnrollments (enrollment_id, student_name, course_id, enrollment_date)
+VALUES 
+(1, 'Ashish',  'CSE101', '2024-07-01'),
+(2, 'Smaran',  'CSE102', '2024-07-01'),
+(3, 'Vaibhav', 'CSE101', '2024-07-01');
+
+SELECT * FROM StudentEnrollments;
+
+-- ===================================
+-- PART A: Prevent Duplicate Enrollments
+-- ===================================
+-- Open Session/User A
+START TRANSACTION;
+INSERT INTO StudentEnrollments (enrollment_id, student_name, course_id, enrollment_date)
+VALUES (4, 'Ashish', 'CSE101', '2024-07-02');  -- This will FAIL due to UNIQUE constraint
+COMMIT;
+
+-- Expected Output:
+-- ERROR: Duplicate entry for student_name+course_id (Ashish, CSE101)
+
+
+-- ===================================
+-- PART B: SELECT FOR UPDATE (Row-Level Locking)
+-- ===================================
+-- Simulate User A
+START TRANSACTION;
+SELECT * FROM StudentEnrollments
+WHERE student_name = 'Ashish' AND course_id = 'CSE101'
+FOR UPDATE;
+-- Row is now LOCKED for updates until commit/rollback.
+
+-- While User A transaction is still OPEN:
+-- Simulate User B (in another session)
+START TRANSACTION;
+UPDATE StudentEnrollments
+SET enrollment_date = '2024-07-05'
+WHERE student_name = 'Ashish' AND course_id = 'CSE101';
+-- This UPDATE will be BLOCKED until User A COMMITs or ROLLBACKs.
+
+-- User A decides to COMMIT
+COMMIT;
+-- Now User B’s UPDATE will execute successfully.
+COMMIT;
+
+
+-- ===================================
+-- PART C: Demonstrate Locking Preserving Consistency
+-- ===================================
+-- Reset Ashish’s record for clarity
+UPDATE StudentEnrollments
+SET enrollment_date = '2024-07-01'
+WHERE student_name = 'Ashish' AND course_id = 'CSE101';
+
+-- Without locking (race condition possible):
+-- Two users update at the same time, last one wins.
+-- Example (simulation, not exact concurrency here):
+-- User A: UPDATE ... SET enrollment_date = '2024-07-10'
+-- User B: UPDATE ... SET enrollment_date = '2024-07-15'
+-- Final table = only '2024-07-15' visible (lost update problem).
+
+-- With locking:
+-- User A
+START TRANSACTION;
+SELECT * FROM StudentEnrollments
+WHERE student_name = 'Ashish' AND course_id = 'CSE101'
+FOR UPDATE;
+UPDATE StudentEnrollments
+SET enrollment_date = '2024-07-10'
+WHERE student_name = 'Ashish' AND course_id = 'CSE101';
+COMMIT;
+
+-- User B (runs AFTER lock released)
+START TRANSACTION;
+SELECT * FROM StudentEnrollments
+WHERE student_name = 'Ashish' AND course_id = 'CSE101'
+FOR UPDATE;
+UPDATE StudentEnrollments
+SET enrollment_date = '2024-07-15'
+WHERE student_name = 'Ashish' AND course_id = 'CSE101';
+COMMIT;
+
+-- Final Result (consistent):
+SELECT * FROM StudentEnrollments;
+-- Output: Ashish enrolled in CSE101 with date '2024-07-15' 
+-- (changes are serialized, no corruption)
